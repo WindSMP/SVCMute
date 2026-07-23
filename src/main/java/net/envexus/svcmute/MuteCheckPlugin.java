@@ -6,72 +6,113 @@ import de.maxhenkel.voicechat.api.events.EventRegistration;
 import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import net.envexus.svcmute.configuration.ConfigurationManager;
 import net.envexus.svcmute.integrations.IntegrationManager;
-import org.bukkit.Bukkit;
+import net.envexus.svcmute.storage.VoiceMute;
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
-import com.github.Anon8281.universalScheduler.UniversalScheduler;
-import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
-public class MuteCheckPlugin implements VoicechatPlugin {
-
+public final class MuteCheckPlugin implements VoicechatPlugin {
     private final JavaPlugin plugin;
     private final IntegrationManager integrationManager;
     private final ConfigurationManager configManager;
+    private final Map<UUID, AtomicLong> lastNotifications = new ConcurrentHashMap<>();
+    private final long notificationIntervalMillis;
 
-    public MuteCheckPlugin(JavaPlugin plugin, IntegrationManager integrationManager, ConfigurationManager configManager) {
+    public MuteCheckPlugin(
+            JavaPlugin plugin,
+            IntegrationManager integrationManager,
+            ConfigurationManager configManager
+    ) {
         this.plugin = plugin;
         this.integrationManager = integrationManager;
         this.configManager = configManager;
+        this.notificationIntervalMillis = Math.max(1_000L,
+                configManager.getConfig().getLong("notifications.interval-millis", 3_000L));
     }
 
     @Override
     public String getPluginId() {
-        return "mutecheck_voicechat";
+        return "windsmp_svcmute";
     }
 
     @Override
-    public void initialize(VoicechatApi api) {}
+    public void initialize(VoicechatApi api) {
+    }
 
     @Override
     public void registerEvents(EventRegistration registration) {
         registration.registerEvent(MicrophonePacketEvent.class, this::onMicrophone, 0);
     }
 
-    public void onMicrophone(MicrophonePacketEvent event) {
-        if (event.getSenderConnection() == null) return;
+    void onMicrophone(MicrophonePacketEvent event) {
+        if (event.getSenderConnection() == null) {
+            return;
+        }
 
         UUID uuid = event.getSenderConnection().getPlayer().getUuid();
-        IntegrationManager.CachedMute mute = integrationManager.getMute(uuid);
+        long now = System.currentTimeMillis();
+        IntegrationManager.Lookup lookup = integrationManager.lookup(uuid, now);
+        if (lookup.decision() == IntegrationManager.Decision.ALLOW) {
+            lastNotifications.remove(uuid);
+            return;
+        }
 
-        if (mute != null) {
-            if (mute.unmuteTime == -1 || mute.unmuteTime > System.currentTimeMillis()) {
-                event.cancel();
+        event.cancel();
+        if (!shouldNotify(uuid, now)) {
+            return;
+        }
 
-                if (mute.shouldNotify()) {
-                    UniversalScheduler.getScheduler(plugin).runTask(() -> {
-                        Player player = Bukkit.getPlayer(uuid);
-                        if (player != null) {
-                            String remaining = (mute.unmuteTime == -1) ? "Permanent" : IntegrationManager.formatTime(mute.unmuteTime - System.currentTimeMillis());
-                            String reason = mute.reason != null ? mute.reason : "No reason provided";
+        Object platformPlayer = event.getSenderConnection().getPlayer().getPlayer();
+        if (!(platformPlayer instanceof Player player)) {
+            return;
+        }
+        player.getScheduler().run(plugin, ignored -> notifyPlayer(player, lookup, now), null);
+    }
 
-                            if (configManager.getConfig().getBoolean("actionbar", true)) {
-                                player.sendActionBar(configManager.getAdvancedMessage("actionbar.muted",
-                                        Placeholder.unparsed("reason", reason),
-                                        Placeholder.unparsed("remaining_time", remaining)));
-                            }
-                            if (configManager.getConfig().getBoolean("message", true)) {
-                                player.sendMessage(configManager.getAdvancedMessage("messages.muted",
-                                        Placeholder.unparsed("reason", reason),
-                                        Placeholder.unparsed("remaining_time", remaining)));
-                            }
-                        }
-                    });
-                }
-            } else {
-                integrationManager.removeMutedPlayer(uuid);
+    private boolean shouldNotify(UUID uuid, long now) {
+        AtomicLong last = lastNotifications.computeIfAbsent(uuid, ignored -> new AtomicLong());
+        while (true) {
+            long previous = last.get();
+            if (now - previous < notificationIntervalMillis) {
+                return false;
             }
+            if (last.compareAndSet(previous, now)) {
+                return true;
+            }
+        }
+    }
+
+    private void notifyPlayer(Player player, IntegrationManager.Lookup lookup, long now) {
+        if (lookup.decision() == IntegrationManager.Decision.AUTHORITY_UNAVAILABLE) {
+            player.sendActionBar(configManager.getAdvancedMessage("actionbar.authority_unavailable"));
+            return;
+        }
+
+        VoiceMute mute = lookup.mute();
+        if (mute == null) {
+            return;
+        }
+        String remaining = mute.isPermanent()
+                ? "Permanent"
+                : IntegrationManager.formatTime(mute.unmuteTime() - now);
+        String reason = mute.reason() == null || mute.reason().isBlank()
+                ? "No reason provided"
+                : mute.reason();
+
+        if (configManager.getConfig().getBoolean("notifications.actionbar", true)) {
+            player.sendActionBar(configManager.getAdvancedMessage("actionbar.muted",
+                    Placeholder.unparsed("reason", reason),
+                    Placeholder.unparsed("remaining_time", remaining)));
+        }
+        if (configManager.getConfig().getBoolean("notifications.message", true)) {
+            player.sendMessage(configManager.getAdvancedMessage("messages.muted",
+                    Placeholder.unparsed("reason", reason),
+                    Placeholder.unparsed("remaining_time", remaining)));
         }
     }
 }

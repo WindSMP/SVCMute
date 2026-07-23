@@ -1,2 +1,18 @@
-actionbar: true
-message: true
+database:
+  jdbc-url: "jdbc:postgresql://127.0.0.1:5432/svcmute"
+  username: "svcmute"
+  password: "change-me"
+  maximum-pool-size: 4
+  connection-timeout-millis: 3000
+
+cache:
+  # One batched SVCMute query per backend; no query occurs on a voice packet thread.
+  refresh-interval-millis: 1000
+  max-stale-seconds: 15
+  # When true, voice stops if SVCMute cannot obtain a fresh authoritative snapshot.
+  fail-closed: true
+
+notifications:
+  actionbar: true
+  message: true
+  interval-millis: 3000

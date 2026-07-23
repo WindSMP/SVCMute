@@ -1,33 +1,40 @@
 package net.envexus.svcmute.commands;
 
 import co.aikar.commands.BaseCommand;
-import co.aikar.commands.annotation.*;
+import co.aikar.commands.annotation.CommandAlias;
+import co.aikar.commands.annotation.CommandPermission;
+import co.aikar.commands.annotation.Default;
+import co.aikar.commands.annotation.Syntax;
 import com.github.Anon8281.universalScheduler.UniversalScheduler;
 import net.envexus.svcmute.SVCMute;
-import net.envexus.svcmute.integrations.IntegrationManager;
-import net.envexus.svcmute.util.SQLiteHelper;
 import net.envexus.svcmute.configuration.ConfigurationManager;
+import net.envexus.svcmute.integrations.IntegrationManager;
+import net.envexus.svcmute.storage.VoiceMute;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 
 import java.util.List;
-import java.util.UUID;
 
 @CommandAlias("svcmutelist")
 @CommandPermission("svcmute.mutelist")
 public class SVCMuteListCommand extends BaseCommand {
+    private static final int PAGE_SIZE = 10;
 
-    private final SQLiteHelper db;
     private final SVCMute plugin;
+    private final IntegrationManager integrationManager;
     private final ConfigurationManager config;
 
-    public SVCMuteListCommand(SQLiteHelper db, SVCMute plugin, ConfigurationManager config) {
-        this.db = db;
+    public SVCMuteListCommand(
+            SVCMute plugin,
+            IntegrationManager integrationManager,
+            ConfigurationManager config
+    ) {
         this.plugin = plugin;
+        this.integrationManager = integrationManager;
         this.config = config;
     }
 
@@ -36,60 +43,75 @@ public class SVCMuteListCommand extends BaseCommand {
     public void onMuteList(CommandSender sender, String[] args) {
         int pageInput = 1;
         if (args.length > 0) {
-            try { pageInput = Integer.parseInt(args[0]); } catch (NumberFormatException ignored) {}
+            try {
+                pageInput = Integer.parseInt(args[0]);
+            } catch (NumberFormatException ignored) {
+            }
         }
-        final int page = pageInput;
+        int requestedPage = pageInput;
 
         UniversalScheduler.getScheduler(plugin).runTaskAsynchronously(() -> {
-            List<SQLiteHelper.MuteEntry> activeMutes = db.getAllActiveMutes();
+            List<VoiceMute> activeMutes =
+                    integrationManager.activeMutes(System.currentTimeMillis());
             if (activeMutes.isEmpty()) {
-                sender.sendMessage(config.getMessage("messages.no_active_mutes"));
+                CommandSupport.send(plugin, sender,
+                        config.getMessage("messages.no_active_mutes"));
                 return;
             }
 
-            int pageSize = 10;
-            int maxPages = (int) Math.ceil((double) activeMutes.size() / pageSize);
-            int currentPage = Math.max(1, Math.min(page, maxPages));
-            int start = (currentPage - 1) * pageSize;
-            int end = Math.min(start + pageSize, activeMutes.size());
+            int maxPages = (activeMutes.size() + PAGE_SIZE - 1) / PAGE_SIZE;
+            int page = Math.max(1, Math.min(requestedPage, maxPages));
+            int start = (page - 1) * PAGE_SIZE;
+            int end = Math.min(start + PAGE_SIZE, activeMutes.size());
 
-            sender.sendMessage(config.getMessage("messages.mute_list_header", "current_page", String.valueOf(currentPage), "max_pages", String.valueOf(maxPages)));
-            for (int i = start; i < end; i++) {
-                SQLiteHelper.MuteEntry mute = activeMutes.get(i);
-                OfflinePlayer player = Bukkit.getOfflinePlayer(UUID.fromString(mute.uuid()));
-                String name = player.getName() != null ? player.getName() : mute.uuid();
-                String remaining = mute.unmuteTime() == -1 ? "Permanent" : IntegrationManager.formatTime(mute.unmuteTime() - System.currentTimeMillis());
-
-                sender.sendMessage(config.getMessage("messages.mute_list_entry", "player", name, "remaining_time", remaining, "executor", mute.executor()));
+            CommandSupport.send(plugin, sender, config.getMessage(
+                    "messages.mute_list_header",
+                    "current_page", String.valueOf(page),
+                    "max_pages", String.valueOf(maxPages)
+            ));
+            long now = System.currentTimeMillis();
+            for (VoiceMute mute : activeMutes.subList(start, end)) {
+                String remaining = mute.isPermanent()
+                        ? "Permanent"
+                        : IntegrationManager.formatTime(mute.unmuteTime() - now);
+                CommandSupport.send(plugin, sender, config.getMessage(
+                        "messages.mute_list_entry",
+                        "player", mute.playerName(),
+                        "remaining_time", remaining,
+                        "executor", mute.executor()
+                ));
             }
-            sendPaginationFooter(sender, currentPage, maxPages);
+            sendPaginationFooter(sender, page, maxPages);
         });
     }
 
     private void sendPaginationFooter(CommandSender sender, int page, int maxPages) {
-        String prevLabelRaw = page > 1 ? config.getRawString("pagination.previous_active") : config.getRawString("pagination.previous_inactive");
-        String nextLabelRaw = page < maxPages ? config.getRawString("pagination.next_active") : config.getRawString("pagination.next_inactive");
-
-        Component prevBtn = MiniMessage.miniMessage().deserialize(prevLabelRaw);
-        Component nextBtn = MiniMessage.miniMessage().deserialize(nextLabelRaw);
+        String previousKey = page > 1
+                ? "pagination.previous_active"
+                : "pagination.previous_inactive";
+        String nextKey = page < maxPages
+                ? "pagination.next_active"
+                : "pagination.next_inactive";
+        Component previous = MiniMessage.miniMessage().deserialize(config.getRawString(previousKey));
+        Component next = MiniMessage.miniMessage().deserialize(config.getRawString(nextKey));
 
         if (page > 1) {
-            prevBtn = prevBtn
-                    .clickEvent(net.kyori.adventure.text.event.ClickEvent.runCommand("/svcmutelist " + (page - 1)))
-                    .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(Component.text("Go to page " + (page - 1))));
+            previous = previous
+                    .clickEvent(ClickEvent.runCommand("/svcmutelist " + (page - 1)))
+                    .hoverEvent(HoverEvent.showText(Component.text("Go to page " + (page - 1))));
         }
-
         if (page < maxPages) {
-            nextBtn = nextBtn
-                    .clickEvent(net.kyori.adventure.text.event.ClickEvent.runCommand("/svcmutelist " + (page + 1)))
-                    .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(Component.text("Go to page " + (page + 1))));
+            next = next
+                    .clickEvent(ClickEvent.runCommand("/svcmutelist " + (page + 1)))
+                    .hoverEvent(HoverEvent.showText(Component.text("Go to page " + (page + 1))));
         }
 
-        sender.sendMessage(config.getAdvancedMessage("messages.mute_list_footer",
+        CommandSupport.send(plugin, sender, config.getAdvancedMessage(
+                "messages.mute_list_footer",
                 Placeholder.unparsed("current_page", String.valueOf(page)),
                 Placeholder.unparsed("max_pages", String.valueOf(maxPages)),
-                Placeholder.component("prev_button", prevBtn),
-                Placeholder.component("next_button", nextBtn)
+                Placeholder.component("prev_button", previous),
+                Placeholder.component("next_button", next)
         ));
     }
 }

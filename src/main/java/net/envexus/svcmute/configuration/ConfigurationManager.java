@@ -16,8 +16,8 @@ public class ConfigurationManager {
 
     private final JavaPlugin plugin;
     private final MiniMessage miniMessage;
-    private FileConfiguration messagesConfig;
-    private FileConfiguration pluginConfig;
+    private volatile FileConfiguration messagesConfig;
+    private volatile FileConfiguration pluginConfig;
 
     public ConfigurationManager(JavaPlugin plugin) {
         this.plugin = plugin;
@@ -25,7 +25,7 @@ public class ConfigurationManager {
         loadFiles();
     }
 
-    public void loadFiles() {
+    public synchronized void loadFiles() {
         this.messagesConfig = loadConfiguration("locale.yml");
         this.pluginConfig = loadConfiguration("config.yml");
     }

@@ -7,23 +7,28 @@ pagination:
   next_inactive: "<dark_gray><bold>[Next »]</bold></dark_gray>"
 
 actionbar:
-  muted: "<red>You are muted and cannot use voice chat. <red>Reason: <white><reason></white> (<remaining_time>)"
+  muted: "<red>You are voice muted. <red>Reason: <white><reason></white> (<remaining_time>)"
+  authority_unavailable: "<red>Voice transmission is temporarily unavailable while SVCMute reconnects."
 
 messages:
-  muted: "<prefix><red>You are muted and cannot use voice chat. <red>Reason: <white><reason></white> (<remaining_time>)"
-  invalid_time_format: "<prefix><red>Invalid time format. Use 'perm' or e.g., '10m', '1h', '7d'."
-  mute_success: "<prefix><green>Muted <player> from voice chat for <white><reason></white> <gray>(<remaining_time>)"
-  not_muted: "<prefix><red><player> is not muted."
-  unmute_success: "<prefix><green><player> has been unmuted."
-  no_active_mutes: "<prefix><red>No active mutes found."
-  mute_list_header: "<dark_gray>=== <yellow>SVCMute List <gray>(Page <current_page>/<max_pages>) <dark_gray>==="
+  muted: "<prefix><red>You are voice muted. <red>Reason: <white><reason></white> (<remaining_time>)"
+  mute_usage: "<prefix><red>Usage: /svcmute <player> <time> [reason]"
+  unmute_usage: "<prefix><red>Usage: /svcunmute <player>"
+  history_usage: "<prefix><red>Usage: /svchistory <player> [page]"
+  invalid_time_format: "<prefix><red>Invalid time format. Use 'perm' or values such as '10m', '1h', or '7d'."
+  unknown_player: "<prefix><red>No network identity is known for <white><player></white>."
+  storage_unavailable: "<prefix><red>The voice-mute database is temporarily unavailable."
+  mute_success: "<prefix><green>Voice muted <white><player></white> for <yellow><remaining_time></yellow>. <gray>Reason: <white><reason>"
+  not_muted: "<prefix><red><player> is not voice muted."
+  unmute_success: "<prefix><green><player> is no longer voice muted."
+  no_active_mutes: "<prefix><gray>No active voice mutes."
+  mute_list_header: "<dark_gray>=== <yellow>Voice Mutes <gray>(Page <current_page>/<max_pages>) <dark_gray>==="
   mute_list_entry: "<dark_gray>- <red><player> <dark_gray>| <yellow><remaining_time> <dark_gray>| <gray>By:</gray> <aqua><executor>"
-  # Note: Keep the placeholders <prev_button> and <next_button> here
   mute_list_footer: "<dark_gray>=== <prev_button> <gray>Page <yellow><current_page></yellow> of <max_pages> <next_button> <dark_gray>==="
-  no_history: "<prefix><red>No history found for <white><player>"
-  history_header: "<newline><yellow>History for <white><player> <gray>(Page <current_page>/<max_pages>)<newline><dark_gray><st>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</st>"
-  history_entry: "<gold>#<entry_number> <gray>[<date>] <dark_gray>| <gray>By:</gray> <aqua><executor> <dark_gray>| <green><duration><newline>  <white>Reason: <gray><reason>"
+  no_history: "<prefix><gray>No voice-mute history exists for <white><player></white>."
+  history_header: "<newline><yellow>Voice history for <white><player> <gray>(Page <current_page>/<max_pages>)"
+  history_entry: "<gold>#<entry_number> <gray>[<date>] <dark_gray>| <gray>By:</gray> <aqua><executor> <dark_gray>| <green><duration><newline><gray>Reason: <white><reason>"
   history_footer: "<dark_gray><st>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</st><newline><prev_button>  <gray>|  <next_button><newline>"
 
 reload:
-  success: "<prefix><green>Configuration reloaded successfully!"
+  success: "<prefix><green>Messages and runtime presentation settings reloaded. Database and cache timing changes require a restart."

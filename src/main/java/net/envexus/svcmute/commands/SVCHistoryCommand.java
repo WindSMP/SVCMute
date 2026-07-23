@@ -1,33 +1,45 @@
 package net.envexus.svcmute.commands;
 
 import co.aikar.commands.BaseCommand;
-import co.aikar.commands.annotation.*;
+import co.aikar.commands.annotation.CommandAlias;
+import co.aikar.commands.annotation.CommandCompletion;
+import co.aikar.commands.annotation.CommandPermission;
+import co.aikar.commands.annotation.Default;
+import co.aikar.commands.annotation.Syntax;
 import com.github.Anon8281.universalScheduler.UniversalScheduler;
 import net.envexus.svcmute.SVCMute;
-import net.envexus.svcmute.util.SQLiteHelper;
 import net.envexus.svcmute.configuration.ConfigurationManager;
+import net.envexus.svcmute.storage.PlayerIdentity;
+import net.envexus.svcmute.storage.PostgresVoiceMuteStore;
+import net.envexus.svcmute.storage.VoiceMuteHistoryEntry;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
-import org.bukkit.Bukkit;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 @CommandAlias("svchistory")
 @CommandPermission("svcmute.history")
 public class SVCHistoryCommand extends BaseCommand {
+    private static final int PAGE_SIZE = 5;
+    private static final DateTimeFormatter DATE_FORMAT =
+            DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(ZoneId.systemDefault());
 
-    private final SQLiteHelper db;
+    private final PostgresVoiceMuteStore db;
     private final SVCMute plugin;
     private final ConfigurationManager config;
-    private final ThreadLocal<SimpleDateFormat> dateFormat = ThreadLocal.withInitial(() ->
-            new SimpleDateFormat("dd.MM.yyyy HH:mm"));
 
-    public SVCHistoryCommand(SQLiteHelper db, SVCMute plugin, ConfigurationManager config) {
+    public SVCHistoryCommand(
+            PostgresVoiceMuteStore db,
+            SVCMute plugin,
+            ConfigurationManager config
+    ) {
         this.db = db;
         this.plugin = plugin;
         this.config = config;
@@ -36,67 +48,103 @@ public class SVCHistoryCommand extends BaseCommand {
     @Default
     @Syntax("<player> [page]")
     @CommandCompletion("@players")
-    public void onHistory(CommandSender sender, String playerName, @Default("1") int pageInput) {
+    public void onHistory(
+            CommandSender sender,
+            String playerName,
+            @Default("1") int pageInput
+    ) {
+        PlayerIdentity localIdentity = CommandSupport.localIdentity(playerName);
         UniversalScheduler.getScheduler(plugin).runTaskAsynchronously(() -> {
-            OfflinePlayer player = Bukkit.getOfflinePlayer(playerName);
-            List<SQLiteHelper.HistoryEntry> history = db.getMuteHistory(player.getUniqueId().toString());
-
-            if (history == null || history.isEmpty()) {
-                sender.sendMessage(config.getMessage("messages.no_history", "player", playerName));
-                return;
-            }
-
-            int pageSize = 5;
-            int maxPages = (int) Math.ceil((double) history.size() / pageSize);
-            int page = Math.max(1, Math.min(pageInput, maxPages));
-            int start = (page - 1) * pageSize;
-            int end = Math.min(start + pageSize, history.size());
-
-            sender.sendMessage(config.getMessage("messages.history_header", "player", player.getName(), "current_page", String.valueOf(page), "max_pages", String.valueOf(maxPages)));
-
-            for (int i = start; i < end; i++) {
-                SQLiteHelper.HistoryEntry entry = history.get(i);
-                String dateStr = dateFormat.get().format(new Date(entry.timestamp()));
-                int entryNumber = history.size() - i;
-
-                sender.sendMessage(config.getMessage("messages.history_entry",
-                        "entry_number", String.valueOf(entryNumber),
-                        "date", dateStr,
-                        "executor", entry.executor(),
-                        "duration", entry.duration(),
-                        "reason", entry.reason()
-                ));
-
-                if (i < end - 1) {
-                    sender.sendMessage(Component.empty());
+            try {
+                var target = CommandSupport.resolveIdentity(db, playerName, localIdentity);
+                if (target.isEmpty()) {
+                    CommandSupport.send(plugin, sender,
+                            config.getMessage("messages.no_history", "player", playerName));
+                    return;
                 }
+
+                int count = db.countHistory(target.get().uuid());
+                if (count == 0) {
+                    CommandSupport.send(plugin, sender,
+                            config.getMessage("messages.no_history", "player", target.get().name()));
+                    return;
+                }
+
+                int maxPages = (count + PAGE_SIZE - 1) / PAGE_SIZE;
+                int page = Math.max(1, Math.min(pageInput, maxPages));
+                int offset = (page - 1) * PAGE_SIZE;
+                List<VoiceMuteHistoryEntry> history =
+                        db.loadHistory(target.get().uuid(), PAGE_SIZE, offset);
+
+                CommandSupport.send(plugin, sender, config.getMessage(
+                        "messages.history_header",
+                        "player", target.get().name(),
+                        "current_page", String.valueOf(page),
+                        "max_pages", String.valueOf(maxPages)
+                ));
+                for (int index = 0; index < history.size(); index++) {
+                    VoiceMuteHistoryEntry entry = history.get(index);
+                    CommandSupport.send(plugin, sender, config.getMessage(
+                            "messages.history_entry",
+                            "entry_number", String.valueOf(count - offset - index),
+                            "date", DATE_FORMAT.format(Instant.ofEpochMilli(entry.timestamp())),
+                            "executor", entry.executor(),
+                            "duration", entry.duration(),
+                            "reason", entry.reason()
+                    ));
+                    if (index < history.size() - 1) {
+                        CommandSupport.send(plugin, sender, Component.empty());
+                    }
+                }
+                sendPaginationFooter(sender, target.get().name(), page, maxPages);
+            } catch (Exception exception) {
+                plugin.getLogger().severe(
+                        "Unable to load voice mute history: " + exception.getMessage());
+                CommandSupport.send(plugin, sender,
+                        config.getMessage("messages.storage_unavailable"));
             }
-
-            String prevLabelRaw = page > 1 ? config.getRawString("pagination.previous_active") : config.getRawString("pagination.previous_inactive");
-            String nextLabelRaw = page < maxPages ? config.getRawString("pagination.next_active") : config.getRawString("pagination.next_inactive");
-
-            Component prevBtn = MiniMessage.miniMessage().deserialize(prevLabelRaw);
-            Component nextBtn = MiniMessage.miniMessage().deserialize(nextLabelRaw);
-
-            if (page > 1) {
-                prevBtn = prevBtn
-                        .clickEvent(net.kyori.adventure.text.event.ClickEvent.runCommand("/svchistory " + playerName + " " + (page - 1)))
-                        .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(MiniMessage.miniMessage().deserialize("<gray>Click to go to page " + (page - 1))));
-            }
-
-            if (page < maxPages) {
-                nextBtn = nextBtn
-                        .clickEvent(net.kyori.adventure.text.event.ClickEvent.runCommand("/svchistory " + playerName + " " + (page + 1)))
-                        .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(MiniMessage.miniMessage().deserialize("<gray>Click to go to page " + (page + 1))));
-            }
-
-            sender.sendMessage(config.getAdvancedMessage("messages.history_footer",
-                    Placeholder.unparsed("player", playerName),
-                    Placeholder.unparsed("current_page", String.valueOf(page)),
-                    Placeholder.unparsed("max_pages", String.valueOf(maxPages)),
-                    Placeholder.component("prev_button", prevBtn),
-                    Placeholder.component("next_button", nextBtn)
-            ));
         });
+    }
+
+    private void sendPaginationFooter(
+            CommandSender sender,
+            String playerName,
+            int page,
+            int maxPages
+    ) {
+        String previousKey = page > 1
+                ? "pagination.previous_active"
+                : "pagination.previous_inactive";
+        String nextKey = page < maxPages
+                ? "pagination.next_active"
+                : "pagination.next_inactive";
+        Component previous = MiniMessage.miniMessage().deserialize(config.getRawString(previousKey));
+        Component next = MiniMessage.miniMessage().deserialize(config.getRawString(nextKey));
+
+        if (page > 1) {
+            previous = previous
+                    .clickEvent(ClickEvent.runCommand(
+                            "/svchistory " + playerName + " " + (page - 1)))
+                    .hoverEvent(HoverEvent.showText(
+                            MiniMessage.miniMessage().deserialize(
+                                    "<gray>Click to go to page " + (page - 1))));
+        }
+        if (page < maxPages) {
+            next = next
+                    .clickEvent(ClickEvent.runCommand(
+                            "/svchistory " + playerName + " " + (page + 1)))
+                    .hoverEvent(HoverEvent.showText(
+                            MiniMessage.miniMessage().deserialize(
+                                    "<gray>Click to go to page " + (page + 1))));
+        }
+
+        CommandSupport.send(plugin, sender, config.getAdvancedMessage(
+                "messages.history_footer",
+                Placeholder.unparsed("player", playerName),
+                Placeholder.unparsed("current_page", String.valueOf(page)),
+                Placeholder.unparsed("max_pages", String.valueOf(maxPages)),
+                Placeholder.component("prev_button", previous),
+                Placeholder.component("next_button", next)
+        ));
     }
 }
